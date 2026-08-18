@@ -1,0 +1,26 @@
+[project]
+name = "db-query-tool"
+version = "0.1.0"
+description = "智能数据库查询工具 —— 数据库查询 + 自然语言生成 SQL + 导出 CSV/JSON"
+readme = "README.md"
+authors = [
+    { name = "yangqin", email = "147724160@qq.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "pydantic>=2.9.0",
+    "sqlglot>=25.0.0",
+    "sqlalchemy>=2.0.36",
+    "httpx>=0.27.0",
+    "python-dotenv>=1.0.1",
+    "psycopg2-binary>=2.9.10",
+]
+
+[project.scripts]
+db-query-tool = "db_query_tool.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.12.5,<0.13.0"]
+build-backend = "uv_build"
