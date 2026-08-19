@@ -58,24 +58,55 @@ def _chat(messages: list[dict[str, str]], temperature: float = 0.2) -> str:
 
 
 def generate_sql(question: str, tables: list[dict[str, Any]]) -> str:
-    """根据表/视图元数据 context 生成 SQL。返回纯 SQL 文本。"""
-    schema_text = json.dumps(tables, ensure_ascii=False)
+    """根据表/视图元数据 context 生成 SQL。返回纯 SQL 文本。
+
+    传递方式（重点）：把表/视图元数据格式化成用户可读的 DDL 风格文本
+    塞进 user 消息作为 context，问题另行给出，让模型“看着库结构写 SQL”。
+    """
+    schema_text = _format_schema(tables)
     messages = [
         {
             "role": "system",
             "content": (
-                "你是数据库专家。用户会提供数据库的表/视图元数据（JSON）和一个自然语言问题。"
+                "你是数据库专家。用户会给你数据库的表/视图结构（以 CREATE TABLE/VIEW 形式）"
+                "和一个自然语言问题。"
                 "请只输出一条可直接执行的 SQL 语句（仅 SELECT），不要任何解释、markdown 代码块或注释。"
-                "不要使用元数据中不存在的表和列。若信息不足，输出 '-- 无法根据现有表生成' 并说明原因。"
+                "尽量使用给出的表与列；若给出的结构不足以回答，输出 '-- 无法根据现有表生成' 并附一句原因。"
             ),
         },
         {
             "role": "user",
-            "content": f"表/视图元数据：{schema_text}\n\n问题：{question}",
+            "content": f"数据库表/视图结构：\n{schema_text}\n\n用户问题：{question}",
         },
     ]
     answer = _chat(messages).strip()
     return _strip_code_fence(answer)
+
+
+def _format_schema(tables: list[dict[str, Any]]) -> str:
+    """把元数据渲染成 DDL 风格的上下文文本（模型更易理解，且比纯 JSON 省 token）。"""
+    lines: list[str] = []
+    for t in tables:
+        name = t.get("name", "?")
+        kind = t.get("kind", "table")
+        lines.append(f"-- {kind}: {name}")
+        lines.append(f"CREATE {kind.upper()} {name} (")
+        cols = t.get("columns") or []
+        col_lines = []
+        for c in cols:
+            cname = c.get("name", "?")
+            ctype = c.get("type", "")
+            parts = [f"    {cname} {ctype}"]
+            if c.get("isPrimaryKey"):
+                parts.append("PRIMARY KEY")
+            elif c.get("nullable") is False:
+                parts.append("NOT NULL")
+            if c.get("default") is not None:
+                parts.append(f"DEFAULT {c['default']}")
+            col_lines.append(" ".join(p for p in parts if p))
+        lines.append(",\n".join(col_lines) or "    -- no columns")
+        lines.append(");")
+    return "\n".join(lines)
 
 
 def clean_metadata(raw: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -112,3 +143,41 @@ def _strip_code_fence(text: str) -> str:
             lines = lines[:-1]
         text = "\n".join(lines)
     return text.strip()
+
+
+# ---------------------------------------------------------------------------
+# 智能客服示例（学习用）：把"知识（如 FAQ）"从 SQLite/文件取出后格式化，
+# 作为 context 传给 LLM，返回自然语言回答。复用 _chat()，不改动 NL→SQL 部分。
+# ---------------------------------------------------------------------------
+
+
+def format_knowledge(faq_items: list[dict[str, str]]) -> str:
+    """把 FAQ/知识列表格式化成上下文文本（类似 _format_schema 的角色）。"""
+    lines = []
+    for i, item in enumerate(faq_items, 1):
+        q = item.get("question", item.get("q", ""))
+        a = item.get("answer", item.get("a", ""))
+        lines.append(f"Q{i}: {q}")
+        lines.append(f"A{i}: {a}")
+    return "\n".join(lines)
+
+
+def generate_answer(question: str, faq_items: list[dict[str, str]]) -> str:
+    """智能客服：知识(FAQ) 作为 context，返回自然语言回答。"""
+    knowledge_text = format_knowledge(faq_items)
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "你是智能客服。用户会提供常用问题及回答（FAQ 列表）和一个顾客问题。"
+                "请只依据 FAQ 列表中的信息回答，保持简洁友好；"
+                "若 FAQ 中没有相关信息，请明确说'抱歉，这个问题暂时没有收录，请转人工'，不要编造。"
+            ),
+        },
+        {
+            "role": "user",
+            "content": f"FAQ 列表：\n{knowledge_text}\n\n顾客问题：{question}",
+        },
+    ]
+    answer = _chat(messages).strip()
+    return _strip_code_fence(answer)
